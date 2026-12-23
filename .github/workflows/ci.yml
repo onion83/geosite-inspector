@@ -1,0 +1,93 @@
+name: portable-c-library
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        shared: ['ON', 'OFF']
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libpcre2-dev
+      - name: macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install pcre2
+          echo "CMAKE_PREFIX_PATH=$(brew --prefix pcre2)" >> "$GITHUB_ENV"
+      - name: Windows dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT/vcpkg.exe" install pcre2:x64-windows
+          "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows/bin" >> "$env:GITHUB_PATH"
+      - name: Configure Unix
+        if: runner.os != 'Windows'
+        run: cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=${{ matrix.shared }}
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >-
+          cmake -S . -B build-ci -A x64
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=x64-windows
+          -DBUILD_SHARED_LIBS=${{ matrix.shared }}
+      - run: cmake --build build-ci --config Release --parallel 2
+      - run: ctest --test-dir build-ci -C Release --output-on-failure
+      - run: cmake --install build-ci --config Release --prefix stage
+      - name: Configure installed consumers (Unix)
+        if: runner.os != 'Windows'
+        run: >-
+          cmake -S tests/consumer -B build-consumer -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_PREFIX_PATH="${{ github.workspace }}/stage"
+          -DGEOSITE_CONSUMER_DAT="${{ github.workspace }}/build-ci/fixtures/test.dat"
+      - name: Configure installed consumers (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "$env:GITHUB_WORKSPACE/stage/bin" >> "$env:GITHUB_PATH"
+          cmake -S tests/consumer -B build-consumer -A x64 "-DCMAKE_PREFIX_PATH=$env:GITHUB_WORKSPACE/stage" "-DGEOSITE_CONSUMER_DAT=$env:GITHUB_WORKSPACE/build-ci/fixtures/test.dat" "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows
+      - run: cmake --build build-consumer --config Release --parallel 2
+      - run: ctest --test-dir build-consumer -C Release --output-on-failure
+  musl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test with Alpine musl
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src alpine:3.23 sh -ec '
+            apk add --no-cache build-base cmake ninja pcre2-dev pcre2-static python3
+            for shared in ON OFF; do
+              cmake -S . -B "build-musl-$shared" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS="$shared"
+              cmake --build "build-musl-$shared" --parallel 2
+              ctest --test-dir "build-musl-$shared" --output-on-failure
+            done
+          '
+
+  make-unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libpcre2-dev
+      - name: macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install pcre2 pkgconf
+      - run: make -j2
+      - run: make test
+      - run: make sanitize
+      - name: Verify installed CLI
+        shell: bash
+        run: |
+          make install PREFIX="$PWD/stage-make"
+          "$PWD/stage-make/bin/geosite-inspector" check --file build/test.dat

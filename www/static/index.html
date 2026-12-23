@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="本地 GeoSite 数据库查看器：域名归属、规则检索与分组浏览。">
+  <title>GeoSite Inspector · 域名规则查看器</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="workspace">
+    <header class="page-header">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 5h10v4H7zM3 15h7v4H3zM14 15h7v4h-7zM12 9v3M6.5 15v-3h11v3"/></svg></span><div><h1>GeoSite <span>Inspector</span></h1><p>查看域名归属，理解每一条规则。</p></div></div>
+      <div class="service-badge"><span id="service-dot" class="status-dot"></span><span id="service-label">正在连接服务</span></div>
+    </header>
+
+    <section class="source-panel panel" id="database-panel" aria-labelledby="source-title">
+      <div class="section-heading"><div><span class="eyebrow">DATABASE</span><h2 id="source-title">数据源</h2></div><span class="subtle" id="source-hint">本地文件 · 仅启动时加载</span></div>
+      <div class="local-source"><span class="source-icon">L</span><div><strong>启动时加载的本地数据库</strong><p>数据源由服务启动参数指定。更换文件后，请重启服务。</p></div><span class="ready-pill">只读</span></div>
+      <div id="dataset-info" class="dataset-info" hidden><div class="dataset-file"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></svg><span id="dataset-name"></span><span class="ready-pill">已就绪</span></div><span id="dataset-detail" class="subtle"></span></div>
+      <div class="stats" id="stats"><div><span>分组</span><strong id="stat-groups">—</strong></div><div><span>规则总数</span><strong id="stat-rules">—</strong></div><div><span>域名规则</span><strong id="stat-domain">—</strong></div><div><span>精确规则</span><strong id="stat-full">—</strong></div><div><span>正则规则</span><strong id="stat-regexp">—</strong></div><div><span>关键词规则</span><strong id="stat-keyword">—</strong></div></div>
+      <p id="empty-source-note" class="source-note">支持 geosite.dat 与 dlc.dat · 使用 --file PATH 指定文件</p>
+    </section>
+
+    <div id="notice" class="notice" hidden role="alert"><span id="notice-text"></span><button id="notice-close" class="icon-button" aria-label="关闭提示" type="button">×</button></div>
+
+    <div class="viewer-grid">
+      <section class="panel query-panel" aria-labelledby="query-title">
+        <div class="panel-heading"><div><span class="eyebrow">LOOKUP</span><h2 id="query-title">域名查询</h2></div><span class="muted-pill" id="query-mode-label">域名归属</span></div>
+        <form id="search-form" class="search-form">
+          <label class="field-label" for="query">域名或查询表达式</label>
+          <div class="search-input-row"><div class="search-input-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="query" name="query" type="text" placeholder="例如 google.com" autocomplete="off" spellcheck="false" maxlength="8192"></div><button id="search-button" class="primary-button" type="submit" disabled>查询 <span aria-hidden="true">↗</span></button></div>
+          <div class="query-options"><div><label class="field-label" for="mode">匹配模式</label><select id="mode"><option value="all">全部类型 · 域名归属</option><option value="domain">domain · 主域及子域</option><option value="full">full · 精确域名</option><option value="keyword">keyword · 关键词检索</option><option value="regexp">regexp · 正则检索</option></select></div><div><label class="field-label" for="tag">限定分组 <span class="optional">可选</span></label><input id="tag" placeholder="如 gfw、steam@cn" autocomplete="off" spellcheck="false" maxlength="1024"></div></div>
+          <p class="input-help" id="mode-help">输入实际域名，查询命中的全部分组。</p>
+        </form>
+        <div class="results-heading"><h3 id="results-title">匹配结果</h3><span id="query-summary" class="subtle" aria-live="polite"></span></div>
+        <div id="query-results" class="result-list" aria-live="polite"></div>
+        <button id="query-more" class="more-button" type="button" hidden>加载更多结果</button>
+      </section>
+
+      <section class="panel groups-panel" aria-labelledby="groups-title">
+        <div class="panel-heading"><div><span class="eyebrow" id="groups-eyebrow">CATEGORIES</span><h2 id="groups-title">分组列表</h2></div><span class="muted-pill" id="group-count">—</span><button id="group-back" class="text-button" type="button" hidden>← 返回分组</button></div>
+        <div class="group-tools"><label class="sr-only" for="group-filter" id="group-filter-label">搜索分组名称</label><div class="search-input-wrap"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="group-filter" type="search" placeholder="搜索分组名称，如 google、steam" autocomplete="off" spellcheck="false"></div><select id="rule-type" aria-label="筛选存储规则类型" hidden><option value="all">全部规则类型</option><option value="domain">domain</option><option value="full">full</option><option value="keyword">keyword</option><option value="regexp">regexp</option></select></div>
+        <div id="group-attributes" class="attribute-bar" hidden></div>
+        <div id="group-results" class="group-list" aria-live="polite"></div>
+        <button id="group-more" class="more-button" type="button" hidden>加载更多分组</button>
+        <div class="panel-footnote" id="groups-footnote">选择分组查看规则，属性标签可继续筛选。</div>
+      </section>
+    </div>
+    <footer><span>GeoSite Inspector</span><span>域名归属与规则内容检索 · <a href="https://github.com/v2fly/domain-list-community" target="_blank" rel="noopener noreferrer">GeoSite 数据格式 ↗</a></span></footer>
+  </main>
+  <template id="empty-template"><div class="empty-state"><span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 48 48"><rect x="9" y="9" width="30" height="30" rx="7"/><path d="M17 19h14m-14 6h10m-10 6h6"/></svg></span><strong></strong><p></p></div></template>
+</body>
+</html>

@@ -1,0 +1,10 @@
+@PACKAGE_INIT@
+include(CMakeFindDependencyMacro)
+# Static consumers require the transitive regex library. Shared consumers only
+# need the public header/import library, with runtime DLLs supplied separately.
+if(NOT @BUILD_SHARED_LIBS@)
+  find_dependency(Threads)
+  include("${CMAKE_CURRENT_LIST_DIR}/GeositePCRE2.cmake")
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/geositeTargets.cmake")
+check_required_components(geosite)
