@@ -35,7 +35,7 @@ make differential DAT=/path/to/geosite.dat GO=/path/to/go
 make install PREFIX=/usr/local
 ```
 
-Linux/macOS 支持直接 `make`；默认把 `libgeosite.a` 和静态 PCRE2 链入 CLI，`make LIBGEOSITE_LINK=dynamic` 可改为动态加载 `libgeosite.so`/`.dylib`（PCRE2 仍静态编入共享库）。CMake 默认生成静态 `libgeosite`，`-DBUILD_SHARED_LIBS=ON` 可选动态库；Unix 构建需要 PCRE2 静态归档。`make web` 会生成 Web 服务需要的共享库。Windows 使用 CMake，PCRE2 是否静态取决于所选 VCPKG triplet；各平台实际验证状态见 [PORTABILITY.md](PORTABILITY.md)。
+Linux/macOS 支持直接 `make`；默认把 `libgeosite.a` 和静态 PCRE2 链入 CLI，`make LIBGEOSITE_LINK=dynamic` 可改为动态加载 `libgeosite.so`/`.dylib`（PCRE2 仍静态编入共享库）。CMake 默认生成静态 `libgeosite`，`-DBUILD_SHARED_LIBS=ON` 可选动态库；Unix 构建需要 PCRE2 静态归档。`make web` 会生成 Web 服务需要的共享库。Windows 使用 CMake，PCRE2 是否静态取决于所选 VCPKG triplet；各平台实际验证状态见 [PORTABILITY.md](docs/PORTABILITY.md)。
 
 构建输出位于 `build/`。安装支持 `DESTDIR`；在 Unix 静态链接模式下，程序运行时不需要 PCRE2 共享库。
 
@@ -158,21 +158,21 @@ make web
 # 或 make web-run WEB_ARGS='--file /path/to/geosite.dat'
 ```
 
-默认监听 `127.0.0.1:3000`；省略 --file 时使用可执行文件旁的 geosite.dat。没有文件上传、在线下载或切换数据库的 HTTP 接口。域名、关键词、正则查询和分组规则浏览的说明见 [www/README.md](www/README.md)。
+默认监听 `127.0.0.1:9526`；省略 --file 时使用可执行文件旁的 geosite.dat。没有文件上传、在线下载或切换数据库的 HTTP 接口。域名、关键词、正则查询和分组规则浏览的说明见 [www/README.md](www/README.md)。
 
 ## 分配器评估
 
 可选的进程级 jemalloc/mimalloc 对比见 [实验说明](tools/README-allocators.md)。它覆盖完整加载、单/多线程查询和快照重载，不改变运行库默认分配器。Rust 的 tikv-jemallocator 不适用于这个纯 C 项目。
 
-本轮实测结论见 [ALLOCATOR-EXPERIMENT.md](ALLOCATOR-EXPERIMENT.md)：jemalloc 更明显的收益在反复重载后的保留内存；全类型查询提速有限，默认配置暂不切换。
+本轮实测结论见 [ALLOCATOR-EXPERIMENT.md](docs/ALLOCATOR-EXPERIMENT.md)：jemalloc 更明显的收益在反复重载后的保留内存；全类型查询提速有限，默认配置暂不切换。
 
 `gs_open_selected(path, selectors, count, error)` 可按分类名称或 `tag@attribute` 预筛选 DAT，适合 SmartDNS 等已知所需分类的调用方。只解码命中分类的规则，之后仍须对每个选择器执行 `gs_selector_compile`，以验证分类及属性确实存在。传入 `selectors == NULL, count == 0` 等价于 `gs_open` 全量加载。传入非空指针且 `count == 0` 则得到空规则快照。该接口仍短暂读取完整 DAT 字节以定位 protobuf 边界，未选择分类的内部规则不逐条验证。
 
 ## 文档与许可证
 
-- [跨平台构建与验证状态](PORTABILITY.md)
-- [测试方法与样本记录](TESTING.md)
+- [跨平台构建与验证状态](docs/PORTABILITY.md)
+- [测试方法与样本记录](docs/TESTING.md)
 - [Web 查看器说明](www/README.md)
-- [内存分配器实验](ALLOCATOR-EXPERIMENT.md)
+- [内存分配器实验](docs/ALLOCATOR-EXPERIMENT.md)
 
 代码采用 [MIT 许可证](LICENSE)。数据库文件由各数据源独立提供，其许可不由本项目覆盖。欢迎通过 GitHub Issues 提交可复现的问题与改进建议；提交代码时请附上相关测试。

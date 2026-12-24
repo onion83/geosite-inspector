@@ -88,7 +88,7 @@ mimalloc 可作为查找吞吐实验选项，但需接受本轮约 29% 的加载
 
 ## 复现与证据
 
-实验命令和口径见 [tools/README-allocators.md](tools/README-allocators.md)。原始数据位于 [build/allocator-benchmark](build/allocator-benchmark)：metadata.json、dependencies.json、raw.jsonl、summary.json、all.tsv、tags.tsv、duplicates.json 及动态绑定日志。
+实验命令和口径见 [tools/README-allocators.md](../tools/README-allocators.md)。原始数据位于 `build/allocator-benchmark`（本地构建产物，不在仓库内）：metadata.json、dependencies.json、raw.jsonl、summary.json、all.tsv、tags.tsv、duplicates.json 及动态绑定日志。
 
 RSS 来自 /proc/self/status；进程峰值来自 getrusage。内核计数采样口径存在小幅差异，因此不把约 0.2 MiB 级差异解释成实际改善。close 后 RSS 为立即采样值；没有测试数小时/数日后的保留、衰减或持续负载趋势。
 

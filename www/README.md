@@ -10,10 +10,10 @@ Rust HTTP 服务，通过运行时 FFI 调用同项目的 `libgeosite`。页面�
 make web
 ./build/geosite-web --file /path/to/geosite.dat
 # 或构建并启动
-make web-run WEB_ARGS='--file /path/to/geosite.dat --listen 127.0.0.1:3000'
+make web-run WEB_ARGS='--file /path/to/geosite.dat --listen 127.0.0.1:9526'
 ```
 
-打开 `http://127.0.0.1:3000`。`make web` 会先构建 `libgeosite.so`（macOS 为 `.dylib`），再构建 Rust release 服务并复制为 `build/geosite-web`。Make 参数 `CARGO`、`WEB_TARGET_DIR` 可覆盖工具路径和 Rust 构建目录。
+打开 `http://127.0.0.1:9526`。`make web` 会先构建 `libgeosite.so`（macOS 为 `.dylib`），再构建 Rust release 服务并复制为 `build/geosite-web`。Make 参数 `CARGO`、`WEB_TARGET_DIR` 可覆盖工具路径和 Rust 构建目录。
 
 省略 `--file` 时，加载可执行文件同目录的 `geosite.dat`。例如上述产物对应 `build/geosite.dat`，不是 shell 的工作目录。文件不存在或解析失败时启动失败，不启动空服务。`dlc.dat` 可通过 `--file` 指定。
 

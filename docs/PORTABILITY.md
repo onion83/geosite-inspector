@@ -97,7 +97,7 @@ target_link_libraries(my_program PRIVATE geosite::geosite)
 
 本地使用 Alpine 3.23、GCC 15.2.0、PCRE2 10.49 构建，构建用户为容器内 UID 1000，源码只读挂载，输出单独写入 build/musl；测试时关闭容器网络。动态和静态两种配置的 CTest 全部通过，安装后 C/C++ 消费者均可链接和执行。两种 CLI 均完整加载 1,570 个分类、549,058 条规则，并正确命中 steam@cn。
 
-readelf 验证系统解释器为 `/lib/ld-musl-x86_64.so.1`。这证明本次 x86_64 musl 构建和运行，不代表已生成 ARM64 或全依赖静态包。完整记录见 [build/musl-validation.log](build/musl-validation.log)。
+readelf 验证系统解释器为 `/lib/ld-musl-x86_64.so.1`。这证明本次 x86_64 musl 构建和运行，不代表已生成 ARM64 或全依赖静态包。完整记录见本地构建日志 `build/musl-validation.log`（不在仓库内）。
 
 
 ## CLI 默认数据库路径和内容检索

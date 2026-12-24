@@ -14,14 +14,14 @@ fn options() -> Result<Option<Options>, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let base = exe.parent().unwrap_or(Path::new("."));
     let mut opts = Options {
-        listen: "127.0.0.1:3000".parse().unwrap(),
+        listen: "127.0.0.1:9526".parse().unwrap(),
         library: None,
         file: base.join("geosite.dat"),
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--help" || arg == "-h" {
-            println!("Usage: geosite-web [--listen 127.0.0.1:3000] [--file PATH] [--lib PATH]\n\nThe default database is geosite.dat beside the executable.\nThe default listener is local-only. The database is loaded once at startup. HTTP only supports read-only queries.");
+            println!("Usage: geosite-web [--listen 127.0.0.1:9526] [--file PATH] [--lib PATH]\n\nThe default database is geosite.dat beside the executable.\nThe default listener is local-only. The database is loaded once at startup. HTTP only supports read-only queries.");
             return Ok(None);
         }
         let value = args

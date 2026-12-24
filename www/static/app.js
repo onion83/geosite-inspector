@@ -122,4 +122,24 @@ $('mode').addEventListener('change', () => { setMode(); if ($('query').value.tri
 $('query-more').addEventListener('click', () => search(true)); $('group-more').addEventListener('click', () => loadGroups(true)); $('group-back').addEventListener('click', backToGroups);
 $('group-filter').addEventListener('input', () => { state.groupAbort?.abort(); ++state.groupToken; clearTimeout(state.groupTimer); state.groupTimer = setTimeout(() => loadGroups(), 220); });
 $('rule-type').addEventListener('change', () => loadGroups()); $('notice-close').addEventListener('click', () => notice(''));
+const themeKey = 'geosite-theme';
+const themeMedia = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+function storedTheme() { try { return localStorage.getItem(themeKey); } catch (_) { return null; } }
+function applyTheme(mode) {
+  const dark = mode === 'dark' || (mode === 'system' && themeMedia?.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  for (const button of document.querySelectorAll('[data-theme-choice]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.themeChoice === mode));
+  }
+  try { localStorage.setItem(themeKey, mode); } catch (_) {}
+}
+const initialTheme = storedTheme();
+applyTheme(initialTheme === 'dark' || initialTheme === 'light' ? initialTheme : 'system');
+for (const button of document.querySelectorAll('[data-theme-choice]')) {
+  button.addEventListener('click', () => applyTheme(button.dataset.themeChoice));
+}
+themeMedia?.addEventListener?.('change', () => {
+  const current = storedTheme();
+  if (!current || current === 'system') applyTheme('system');
+});
 boot();
