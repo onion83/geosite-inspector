@@ -461,7 +461,7 @@ static gs_snapshot *load(const char *path, const char *const *selectors, size_t 
             if (wire != 2 || bytes(&r, &sub) < 0 || ++groups_seen > MAX_GROUPS)
                 goto bad;
             if (selectors) {
-                bool selected;
+                bool selected = false;
                 if (group_selected(sub, selectors, selector_count, &selected, e) < 0)
                     goto bad;
                 if (!selected) continue;
