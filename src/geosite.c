@@ -42,6 +42,7 @@ typedef struct {
 } rule_ref;
 struct gs_snapshot {
     generations *owner;
+    pcre2_match_context *limits;
     rule_ref *exact, *suffix, *other;
     size_t nexact, nsuffix, nother;
     gs_atomic_uint refs;
@@ -54,6 +55,9 @@ struct gs_db {
     gs_rwlock lock;
     gs_mutex reload;
     gs_snapshot *current;
+    char **selectors;
+    size_t selector_count;
+    bool filtered;
 };
 static int fail(gs_error *e, const char *fmt, ...) {
     if (e) {
@@ -166,11 +170,76 @@ void GS_CALL gs_release(gs_snapshot *s) {
         gs_atomic_sub(&s->owner->live);
         generations_release(s->owner);
     }
+    pcre2_match_context_free(s->limits);
     free(s->exact);
     free(s->suffix);
     free(s->other);
     free(s->groups);
     free(s);
+}
+static pcre2_match_context *create_match_limits(void) {
+    pcre2_match_context *mc = pcre2_match_context_create(NULL);
+    if (!mc)
+        return NULL;
+    pcre2_set_match_limit(mc, 100000);
+    pcre2_set_depth_limit(mc, 1000);
+    pcre2_set_heap_limit(mc, 1024);
+    return mc;
+}
+typedef struct {
+    max_align_t align;
+    unsigned char buf[512];
+} stack_arena_buf;
+typedef struct {
+    unsigned char *base;
+    size_t size, used;
+    void *slot0, *slot1;
+} stack_arena;
+static void *arena_malloc(PCRE2_SIZE size, void *data) {
+    stack_arena *a = data;
+    size_t align = sizeof(max_align_t);
+    size_t offset = (a->used + align - 1) & ~(align - 1);
+    if (size <= a->size && offset <= a->size - (size_t)size) {
+        void *p = a->base + offset;
+        if (!a->slot0) {
+            a->used = offset + (size_t)size;
+            a->slot0 = p;
+            return p;
+        }
+        if (!a->slot1) {
+            a->used = offset + (size_t)size;
+            a->slot1 = p;
+            return p;
+        }
+    }
+    return malloc((size_t)size);
+}
+static void arena_free(void *ptr, void *data) {
+    stack_arena *a = data;
+    if (!ptr || ptr == a->slot0 || ptr == a->slot1)
+        return;
+    free(ptr);
+}
+static int parse_selector(const char *selector, size_t *tag_len, const char **attr_out) {
+    if (!selector)
+        return -1;
+    const char *attr = strchr(selector, '@');
+    size_t taglen = attr ? (size_t)(attr - selector) : strlen(selector);
+    if (!taglen || taglen > MAX_TEXT ||
+        (attr && (!*++attr || strchr(attr, '@') || strlen(attr) > MAX_TEXT)))
+        return -1;
+    if (tag_len)
+        *tag_len = taglen;
+    if (attr_out)
+        *attr_out = attr;
+    return 0;
+}
+static void free_selectors(char **items, size_t count) {
+    if (!items)
+        return;
+    for (size_t i = 0; i < count; i++)
+        free(items[i]);
+    free(items);
 }
 static int attribute(reader r, rule *out) {
     char *name = NULL;
@@ -196,7 +265,7 @@ bad:
     free(name);
     return -1;
 }
-static int normalize(const char *s, char out[254]) {
+static int normalize(const char *s, char out[254], size_t *len_out) {
     size_t n = strlen(s);
     if (n && s[n - 1] == '.')
         n--;
@@ -220,6 +289,8 @@ static int normalize(const char *s, char out[254]) {
     if (!label || label > 63)
         return -1;
     out[n] = 0;
+    if (len_out)
+        *len_out = n;
     return 0;
 }
 static int parse_rule(reader r, rule *out, gs_error *e) {
@@ -260,7 +331,7 @@ static int parse_rule(reader r, rule *out, gs_error *e) {
                 *p = (char)(*p + 32);
         if (type == GS_FULL || type == GS_DOMAIN) {
             char name[254];
-            if (normalize(out->value, name) < 0)
+            if (normalize(out->value, name, NULL) < 0)
                 goto bad;
             strcpy(out->value, name);
         }
@@ -450,6 +521,11 @@ static gs_snapshot *load(const char *path, const char *const *selectors, size_t 
         return NULL;
     }
     gs_atomic_init(&s->refs, 1);
+    s->limits = create_match_limits();
+    if (!s->limits) {
+        fail(e, "out of memory");
+        goto bad;
+    }
     reader r = {data, data + n};
     unsigned field, wire;
     size_t groups_seen = 0;
@@ -495,25 +571,47 @@ gs_db *GS_CALL gs_open_selected(const char *path, const char *const *selectors,
                                 size_t selector_count, gs_error *e) {
     if (selector_count > MAX_GROUPS)
         return (fail(e, "selector limit exceeded"), (gs_db *)NULL);
+    if (selector_count && !selectors)
+        return (fail(e, "invalid category selector"), (gs_db *)NULL);
     for (size_t i = 0; i < selector_count; i++)
-        if (!selectors || !selectors[i] || !*selectors[i] || strlen(selectors[i]) > MAX_TEXT)
+        if (parse_selector(selectors[i], NULL, NULL) < 0)
             return (fail(e, "invalid category selector"), (gs_db *)NULL);
+    char **copied = NULL;
+    if (selector_count) {
+        copied = calloc(selector_count, sizeof(*copied));
+        if (!copied)
+            return (fail(e, "out of memory"), (gs_db *)NULL);
+        for (size_t i = 0; i < selector_count; i++) {
+            size_t len = strlen(selectors[i]) + 1;
+            copied[i] = malloc(len);
+            if (!copied[i]) {
+                free_selectors(copied, selector_count);
+                return (fail(e, "out of memory"), (gs_db *)NULL);
+            }
+            memcpy(copied[i], selectors[i], len);
+        }
+    }
     gs_snapshot *s = load(path, selectors, selector_count, e);
-    if (!s)
+    if (!s) {
+        free_selectors(copied, selector_count);
         return NULL;
+    }
     gs_db *d = calloc(1, sizeof(*d));
     if (!d) {
+        free_selectors(copied, selector_count);
         gs_release(s);
         fail(e, "out of memory");
         return NULL;
     }
     if (gs_rwlock_init(&d->lock) != 0) {
+        free_selectors(copied, selector_count);
         free(d);
         gs_release(s);
         fail(e, "lock initialization failed");
         return NULL;
     }
     if (gs_mutex_init(&d->reload) != 0) {
+        free_selectors(copied, selector_count);
         gs_rwlock_destroy(&d->lock);
         free(d);
         gs_release(s);
@@ -522,6 +620,7 @@ gs_db *GS_CALL gs_open_selected(const char *path, const char *const *selectors,
     }
     d->owner = calloc(1, sizeof(*d->owner));
     if (!d->owner) {
+        free_selectors(copied, selector_count);
         gs_rwlock_destroy(&d->lock);
         gs_mutex_destroy(&d->reload);
         free(d);
@@ -534,6 +633,9 @@ gs_db *GS_CALL gs_open_selected(const char *path, const char *const *selectors,
     attach(s, d->owner);
     s->generation = 1;
     d->current = s;
+    d->selectors = copied;
+    d->selector_count = selector_count;
+    d->filtered = selectors != NULL;
     return d;
 }
 gs_db *GS_CALL gs_open(const char *path, gs_error *e) {
@@ -556,7 +658,11 @@ int GS_CALL gs_reload(gs_db *d, const char *path, gs_error *e) {
         gs_mutex_unlock(&d->reload);
         return fail(e, "retained snapshot limit (4) reached; release old snapshots before retry");
     }
-    gs_snapshot *s = load(path, NULL, 0, e);
+    const char *empty_selector = NULL;
+    const char *const *active_selectors =
+        d->filtered ? (d->selector_count ? (const char *const *)d->selectors : &empty_selector)
+                    : NULL;
+    gs_snapshot *s = load(path, active_selectors, d->selector_count, e);
     if (!s) {
         gs_mutex_unlock(&d->reload);
         return -1;
@@ -576,6 +682,7 @@ void GS_CALL gs_close(gs_db *d) {
         return;
     gs_release(d->current);
     generations_release(d->owner);
+    free_selectors(d->selectors, d->selector_count);
     gs_rwlock_destroy(&d->lock);
     gs_mutex_destroy(&d->reload);
     free(d);
@@ -615,9 +722,8 @@ static int select_group(const gs_snapshot *s, const char *selector, size_t *grou
     const char *attr = NULL;
     size_t selected = SIZE_MAX;
     if (selector) {
-        attr = strchr(selector, '@');
-        size_t taglen = attr ? (size_t)(attr - selector) : strlen(selector);
-        if (!taglen || taglen > MAX_TEXT || (attr && (!*++attr || strchr(attr, '@'))))
+        size_t taglen;
+        if (parse_selector(selector, &taglen, &attr) < 0)
             return fail(e, "invalid tag selector");
         char tag[MAX_TEXT + 1];
         memcpy(tag, selector, taglen);
@@ -741,7 +847,8 @@ static int selector_lookup(const rule_ref *index, size_t count, const char *key)
 int GS_CALL gs_selector_match(const gs_selector *q, const char *domain, gs_error *e) {
     clear(e);
     char name[254];
-    if (!q || !domain || normalize(domain, name) < 0)
+    size_t name_len = 0;
+    if (!q || !domain || normalize(domain, name, &name_len) < 0)
         return fail(e, "invalid selector or DNS name");
     if (selector_lookup(q->exact, q->nexact, name))
         return 1;
@@ -753,8 +860,10 @@ int GS_CALL gs_selector_match(const gs_selector *q, const char *domain, gs_error
         if (suffix)
             suffix++;
     } while (suffix);
+    stack_arena_buf raw;
+    stack_arena arena = {raw.buf, sizeof(raw.buf), 0, NULL, NULL};
+    pcre2_general_context *gctx = NULL;
     pcre2_match_data *md = NULL;
-    pcre2_match_context *mc = NULL;
     int result = 0;
     for (size_t i = 0; i < q->nother; i++) {
         const rule *r = q->other[i];
@@ -766,17 +875,14 @@ int GS_CALL gs_selector_match(const gs_selector *q, const char *domain, gs_error
             continue;
         }
         if (!md) {
-            md = pcre2_match_data_create(1, NULL);
-            mc = pcre2_match_context_create(NULL);
-            if (!md || !mc) {
+            gctx = pcre2_general_context_create(arena_malloc, arena_free, &arena);
+            md = gctx ? pcre2_match_data_create(1, gctx) : NULL;
+            if (!md) {
                 result = fail(e, "out of memory");
                 break;
             }
-            pcre2_set_match_limit(mc, 100000);
-            pcre2_set_depth_limit(mc, 1000);
-            pcre2_set_heap_limit(mc, 1024);
         }
-        int hit = pcre2_match(r->regex, (PCRE2_SPTR)name, strlen(name), 0, 0, md, mc);
+        int hit = pcre2_match(r->regex, (PCRE2_SPTR)name, name_len, 0, 0, md, q->snapshot->limits);
         if (hit >= 0) {
             result = 1;
             break;
@@ -787,7 +893,7 @@ int GS_CALL gs_selector_match(const gs_selector *q, const char *domain, gs_error
         }
     }
     pcre2_match_data_free(md);
-    pcre2_match_context_free(mc);
+    pcre2_general_context_free(gctx);
     return result;
 }
 int GS_CALL gs_visit_rules(const gs_snapshot *s, const char *selector, gs_rule_fn callback,
@@ -821,17 +927,20 @@ int GS_CALL gs_search(const gs_snapshot *s, gs_type type, const char *domain, co
                       gs_match_fn cb, void *ctx, gs_error *e) {
     clear(e);
     char name[254];
-    if (!s || !domain || (unsigned)type > GS_ALL || normalize(domain, name) < 0)
+    size_t name_len = 0;
+    if (!s || !domain || (unsigned)type > GS_ALL || normalize(domain, name, &name_len) < 0)
         return fail(e, "invalid DNS name or match type");
     const char *attr;
     size_t selected;
     if (select_group(s, selector, &selected, &attr, e) < 0)
         return -1;
-    unsigned *masks = calloc(s->count, sizeof(*masks));
+    unsigned *masks = calloc(s->count ? s->count : 1, sizeof(*masks));
     if (!masks)
         return fail(e, "out of memory");
+    stack_arena_buf raw;
+    stack_arena arena = {raw.buf, sizeof(raw.buf), 0, NULL, NULL};
+    pcre2_general_context *gctx = NULL;
     pcre2_match_data *md = NULL;
-    pcre2_match_context *mc = NULL;
     if (type == GS_ALL || type == GS_FULL)
         lookup(s->exact, s->nexact, name, selected, attr, masks);
     if (type == GS_ALL || type == GS_DOMAIN) {
@@ -854,17 +963,14 @@ int GS_CALL gs_search(const gs_snapshot *s, gs_type type, const char *domain, co
             hit = strstr(name, r->value) != NULL;
         else {
             if (!md) {
-                md = pcre2_match_data_create(1, NULL);
-                mc = pcre2_match_context_create(NULL);
-                if (!md || !mc) {
+                gctx = pcre2_general_context_create(arena_malloc, arena_free, &arena);
+                md = gctx ? pcre2_match_data_create(1, gctx) : NULL;
+                if (!md) {
                     fail(e, "out of memory");
                     goto error;
                 }
-                pcre2_set_match_limit(mc, 100000);
-                pcre2_set_depth_limit(mc, 1000);
-                pcre2_set_heap_limit(mc, 1024);
             }
-            hit = pcre2_match(r->regex, (PCRE2_SPTR)name, strlen(name), 0, 0, md, mc);
+            hit = pcre2_match(r->regex, (PCRE2_SPTR)name, name_len, 0, 0, md, s->limits);
             if (hit < 0 && hit != PCRE2_ERROR_NOMATCH) {
                 fail(e, "regex matching failed (code %d)", hit);
                 goto error;
@@ -883,12 +989,12 @@ int GS_CALL gs_search(const gs_snapshot *s, gs_type type, const char *domain, co
         }
     free(masks);
     pcre2_match_data_free(md);
-    pcre2_match_context_free(mc);
+    pcre2_general_context_free(gctx);
     return count;
 error:
     free(masks);
     pcre2_match_data_free(md);
-    pcre2_match_context_free(mc);
+    pcre2_general_context_free(gctx);
     return -1;
 }
 

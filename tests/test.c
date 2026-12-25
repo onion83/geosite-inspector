@@ -124,6 +124,13 @@ int main(int argc, char **argv) {
     assert(empty_filtered);
     gs_snapshot *empty_snapshot = gs_acquire(empty_filtered);
     assert(gs_group_count(empty_snapshot) == 0 && gs_rule_count(empty_snapshot) == 0);
+    check(empty_snapshot, GS_ALL, "example.com", NULL, 0);
+    gs_release(empty_snapshot);
+    assert(gs_reload(empty_filtered, p, &e) == 0);
+    empty_snapshot = gs_acquire(empty_filtered);
+    assert(gs_generation(empty_snapshot) == 2 && gs_group_count(empty_snapshot) == 0 &&
+           gs_rule_count(empty_snapshot) == 0);
+    check(empty_snapshot, GS_ALL, "example.com", NULL, 0);
     gs_release(empty_snapshot);
     gs_close(empty_filtered);
     const char *selected_tags[] = {"GOOGLE", "steam@cn", "google"};
@@ -142,10 +149,20 @@ int main(int argc, char **argv) {
     check(filtered_snapshot, GS_ALL, "example.com", "steam@cn", 1);
     assert(!gs_selector_compile(filtered_snapshot, "google", &e));
     gs_release(filtered_snapshot);
+    assert(gs_reload(filtered, p, &e) == 0);
+    filtered_snapshot = gs_acquire(filtered);
+    assert(gs_generation(filtered_snapshot) == 2 && gs_group_count(filtered_snapshot) == 1 &&
+           gs_rule_count(filtered_snapshot) == 2);
+    check(filtered_snapshot, GS_ALL, "example.com", "steam@cn", 1);
+    assert(!gs_selector_compile(filtered_snapshot, "google", &e));
+    gs_release(filtered_snapshot);
     gs_close(filtered);
     assert(!gs_open_selected(p, NULL, 1, &e));
     const char *bad_tag[] = {NULL};
     assert(!gs_open_selected(p, bad_tag, 1, &e));
+    const char *bad_syntax_tags[][1] = {{""}, {"google@"}, {"@cn"}, {"google@a@b"}};
+    for (size_t i = 0; i < sizeof(bad_syntax_tags) / sizeof(bad_syntax_tags[0]); i++)
+        assert(!gs_open_selected(p, bad_syntax_tags[i], 1, &e));
     const char *bad[] = {"truncated",       "empty", "unknown-type",   "bad-regex", "duplicate",
                          "overlong-varint", "nul",   "invalid-domain", "bad-wire"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
